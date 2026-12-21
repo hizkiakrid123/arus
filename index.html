@@ -359,7 +359,8 @@ html.locked #app { display: none; }
   #view { padding: 0 24px 28px; }
   #view.wide .wrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 24px; align-items: start; }
   #view.wide .wcol { min-width: 0; }
-  #view.wide .wcol > h2:first-child, #view.wide .wcol > .bsec-h:first-child { margin-top: 12px; }
+  #view.wide .wrow { margin-top: 18px; }
+  #view.wide .wcol > :first-child { margin-top: 0; }   /* both cells of a row start at the same height */
   #view.wsp { display: grid; grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0 24px; align-content: start; }
   #view.wsp > .mnav { grid-column: 1 / -1; }
   #view.wsp > .wside { grid-column: 1; grid-row: 2; position: sticky; top: 8px; align-self: start; }
@@ -1681,12 +1682,41 @@ function wideCols(main) {   // main holds the blocks of the page as direct child
     cur = { els: [c], open: c.matches('h2, .bsec-h, .stack') }; units.push(cur);  // a bar takes its legend
   });
   if (units.filter(u => !u.full).length <= 1) { main.classList.add('wone'); return; }   // one list only (Goals): kept in a readable width
-  main.replaceChildren();
-  let a = null, b = null;
-  units.forEach(u => {
-    if (u.full) { a = b = null; u.els.forEach(e => main.append(e)); return; }
-    if (!a) { const row = document.createElement('div'); row.className = 'wrow'; a = document.createElement('div'); b = document.createElement('div'); a.className = b.className = 'wcol'; row.append(a, b); main.append(row); }
-    (a.offsetHeight <= b.offsetHeight ? a : b).append(...u.els);              // the shorter column gets the next block
+  /* Rows, not two free-flowing columns: every row starts at the same height on both sides. Blocks keep their order (left, then right, then the next
+     row); neighbours that would leave a big hole are stacked in one cell. The split is chosen from the real heights at half width. */
+  const cs = getComputedStyle(main), GAP = 24, cw = Math.max(200, Math.floor((main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - GAP) / 2));
+  const probe = document.createElement('div'); probe.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0;width:' + cw + 'px';
+  main.append(probe);
+  units.forEach(u => { if (u.full) return; const w = document.createElement('div'); w.style.display = 'flow-root'; w.append(...u.els); probe.append(w); u.h = w.offsetHeight; });
+  probe.remove(); main.replaceChildren();
+  const flush = seg => {
+    if (!seg.length) return;
+    if (seg.length === 1) { seg[0].els.forEach(e => main.append(e)); return; }
+    const n = seg.length, pre = [0]; seg.forEach((u, i) => pre.push(pre[i] + u.h));
+    const best = Array(n + 1).fill(Infinity), cut = Array(n + 1).fill(null); best[0] = 0;
+    for (let j = 2; j <= n; j++) for (let i = 0; i < j - 1; i++) {
+      if (best[i] === Infinity) continue;
+      for (let k = i + 1; k < j; k++) {
+        const hl = pre[k] - pre[i], hr = pre[j] - pre[k], c = best[i] + Math.abs(hl - hr) + 24 * ((k - i - 1) + (j - k - 1));   // empty space + a small cost per stacked block
+        if (c < best[j]) { best[j] = c; cut[j] = [i, k]; }
+      }
+    }
+    const rows = []; for (let j = n; j > 0;) { const [i, k] = cut[j]; rows.unshift([i, k, j]); j = i; }
+    rows.forEach(([i, k, j]) => {
+      const row = document.createElement('div'); row.className = 'wrow';
+      [[i, k], [k, j]].forEach(([x, y]) => { const col = document.createElement('div'); col.className = 'wcol'; seg.slice(x, y).forEach(u => col.append(...u.els)); row.append(col); });
+      main.append(row);
+    });
+  };
+  let seg = [];
+  units.forEach(u => { if (u.full) { flush(seg); seg = []; u.els.forEach(e => main.append(e)); } else seg.push(u); });
+  flush(seg);
+  /* A card standing next to a titled block starts level with that block's card, not with its title. */
+  const head = e => e && (e.matches('h2, .bsec-h') ? e : (e.matches('.bsec') && e.firstElementChild && e.firstElementChild.matches('h2, .bsec-h') ? e.firstElementChild : null));
+  const hh = h => { const n = h.nextElementSibling; return n ? Math.round(n.getBoundingClientRect().top - h.getBoundingClientRect().top) : 0; };
+  main.querySelectorAll(':scope > .wrow').forEach(row => {
+    const [a, b] = [...row.children].map(c => c.firstElementChild), ha = head(a), hb = head(b);
+    if (ha && b && !hb) b.style.marginTop = hh(ha) + 'px'; else if (hb && a && !ha) a.style.marginTop = hh(hb) + 'px';
   });
 }
 function viewHTMLFor(y, m) { const oy = ui.y, om = ui.m; ui.y = y; ui.m = m; try { return VIEWS[ui.tab](); } finally { ui.y = oy; ui.m = om; } }
