@@ -7,7 +7,7 @@
 <meta name="color-scheme" content="light dark">
 <script>try{var _t=JSON.parse(localStorage.getItem("mm_ui_v1")).theme;if(_t==="dark"||_t==="light")document.documentElement.setAttribute("data-theme",_t)}catch(e){}try{if(localStorage.getItem("mm_lock_v1"))document.documentElement.classList.add("locked")}catch(e){}</script>
 <title>Arus</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f3f6fb'/%3E%3Cg fill='none' stroke-width='11'%3E%3Cpath d='M32 10A22 22 0 0 1 52 41' stroke='%2315477a'/%3E%3Cpath d='M50 46A22 22 0 0 1 21 52' stroke='%23f29a00'/%3E%3Cpath d='M16 47A22 22 0 0 1 31 10' stroke='%231baf7a'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 90 90'%3E%3Crect width='90' height='90' rx='20' fill='%232a78d6'/%3E%3Cpath d='M14 28 q7.75 -10 15.5 0 t15.5 0 t15.5 0 t15.5 0' fill='none' stroke='%23f29a00' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M14 46 q7.75 -10 15.5 0 t15.5 0 t15.5 0 t15.5 0' fill='none' stroke='%23F3F6FB' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M14 64 q7.75 -10 15.5 0 t15.5 0 t15.5 0 t15.5 0' fill='none' stroke='%23a9cdf5' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="mm-sw" content="1">
@@ -2336,7 +2336,7 @@ async function boot() {
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetCfg) closeSheet(); });
   window.addEventListener('hashchange', route);
   await initCloud();
-  if (!Cloud.db) syLoad();   // before the first draw, so Setup already knows whether this device is connected
+  if (!Cloud.db) { syLoad(); syLinkTake(); }   // before the first draw, so Setup already knows whether this device is connected; a #connect= link is taken out of the address before anything reads the address
   let st = await loadFromCloud(); const fromCloud = !!st, local = loadLocal();
   if (!st) st = local;
   S = normalize(st);
@@ -2361,6 +2361,7 @@ async function boot() {
 const SYK = 'mm_sync_v1', SYM = 'mm_syncmeta_v1', SYB = 'mm_presync_v1';
 const SY_URL = /^https:\/\/script\.google\.com\/(a\/macros\/[A-Za-z0-9.\-]+\/|macros\/)s\/[A-Za-z0-9_-]+\/exec$/;
 const VOL_ITEM = ['price', 'pt', 'chg', 'qname'];
+const PUBLIC_BUILD = true;   // build.py sets this to true in the public web package (neutral defaults, nothing of the owner's own)
 const SY = { on: false, url: '', token: '', dev: '', since: 0, last: 0, first: false, meta: {}, busy: false, st: 'off', err: '', timer: 0, iv: 0 };
 
 function syLoad() {
@@ -2384,16 +2385,28 @@ const syHash = s => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.
 const syOmit = (o, keys) => { const r = {}; Object.keys(o).forEach(k => { if (!keys.includes(k)) r[k] = o[k]; }); return r; };
 
 // the data as { recordKey: value }
-function syFlat() {
+function syFlat(st) {
+  st = st || S;
   const f = {};
-  S.tx.forEach(t => { if (t && t.id) f['tx:' + t.id] = t; });
-  Object.keys(S.budget).forEach(y => ['income', 'savings', 'list'].forEach(g => { const b = (S.budget[y] || {})[g] || {}; Object.keys(b).forEach(n => { f['bud:' + y + ':' + g + ':' + n] = b[n]; }); }));
-  Object.keys(S.setup).forEach(k => { f['set:' + k] = S.setup[k]; });
-  S.assets.items.forEach(i => { if (i && i.id) f['ast:' + i.id] = syOmit(i, VOL_ITEM); });
-  f['asm'] = { target: S.assets.target };
-  S.milestones.forEach(m => { if (m && m.id) f['ms:' + m.id] = m; });
-  S.assetHist.forEach(q => { f['hist:' + q.d] = q.v; });
+  st.tx.forEach(t => { if (t && t.id) f['tx:' + t.id] = t; });
+  Object.keys(st.budget).forEach(y => ['income', 'savings', 'list'].forEach(g => { const b = (st.budget[y] || {})[g] || {}; Object.keys(b).forEach(n => { f['bud:' + y + ':' + g + ':' + n] = b[n]; }); }));
+  Object.keys(st.setup).forEach(k => { f['set:' + k] = st.setup[k]; });
+  st.assets.items.forEach(i => { if (i && i.id) f['ast:' + i.id] = syOmit(i, VOL_ITEM); });
+  f['asm'] = { target: st.assets.target };
+  st.milestones.forEach(m => { if (m && m.id) f['ms:' + m.id] = m; });
+  st.assetHist.forEach(q => { f['hist:' + q.d] = q.v; });
   return f;
+}
+// public web build only: a page that was never set up holds just the built-in neutral lists. On the first sync those must not travel to the sheet,
+// or they would overwrite the lists of a device the owner already set up. Records that are still exactly the built-in defaults are marked as seen
+// (edit time 0, nothing waiting); they are sent as soon as they are edited, and an edit made on another device still replaces them.
+function syHoldDefaults() {
+  const d = syFlat(normalize(defaults())), f = syFlat();
+  Object.keys(f).forEach(k => {
+    if (SY.meta[k] || !(k in d)) return;
+    const h = syHash(JSON.stringify(f[k]));
+    if (h === syHash(JSON.stringify(d[k]))) SY.meta[k] = { u: 0, h, p: 0 };
+  });
 }
 // find what changed since the last time each record was seen; it gets the edit time "now" and is marked as waiting to be sent (p)
 function syTrack() {
@@ -2464,7 +2477,7 @@ async function syncNow(manual) {
     if (SY.first) {                                              // first time on this device: what is in the sheet wins where both have the same record; records only here are added
       const r = await syCall({ since: 0, put: [] });
       try { localStorage.setItem(SYB, JSON.stringify(S)); } catch (e) { }
-      SY.meta = {}; SY.first = false; syApply(r.recs); SY.since = r.now; syMetaSave(); syCfgSave();
+      SY.meta = {}; SY.first = false; syApply(r.recs); if (PUBLIC_BUILD) syHoldDefaults(); SY.since = r.now; syMetaSave(); syCfgSave();
     }
     for (let round = 0; round < 8; round++) {
       syTrack();
@@ -2514,6 +2527,32 @@ async function syConnect(url, token) {
   syCfgSave(); syMetaSave(); syStart(); closeSheet(); toast('Connected. Syncing…'); syncNow(true); render();
   return true;
 }
+// A connect link carries the script URL and the token in the part after "#" (it never goes to any server): <page address>#connect=<base64url of "URL token">
+// Pasting such a link (or "URL token") into the Connect box works the same. The token is never part of any build of the app.
+let SY_LINK = null;
+function syLinkParse(s) {
+  try {
+    const m = /connect=([A-Za-z0-9_-]+)/.exec(String(s || '')); if (!m) return null;
+    const p = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')).trim().split(/\s+/);
+    return p.length === 2 && SY_URL.test(p[0]) && /^[A-Za-z0-9_-]{12,64}$/.test(p[1]) ? { url: p[0], token: p[1] } : null;
+  } catch (e) { return null; }
+}
+function syLinkTake() {   // first thing at start-up: remember the link and remove it from the address bar and history
+  try {
+    if (!/^#connect=/.test(location.hash || '')) return;
+    SY_LINK = syLinkParse(location.hash) || 'bad';
+    history.replaceState(null, '', location.pathname + location.search);
+  } catch (e) { }
+}
+function syLinkAsk() {
+  if (!SY_LINK) return;
+  if (LOCK.locked || sheetCfg) { setTimeout(syLinkAsk, 1500); return; }
+  const l = SY_LINK; SY_LINK = null;
+  if (l === 'bad') { toast('That connect link is not valid.'); return; }
+  if (SY.on) { toast(SY.url === l.url ? 'This device is already connected.' : 'This device is already connected to another sheet. Disconnect first.'); return; }
+  const id = l.url.split('/').slice(-2)[0];
+  ask(`Connect this device to your Google Sheet (script …${esc(id.slice(-6))})?<br>Only continue if you made this link yourself.`, 'Connect', () => { syConnect(l.url, l.token); });
+}
 function syStart() {
   clearInterval(SY.iv); SY.iv = setInterval(() => { if (SY.on && !document.hidden) syncNow(false); }, 300000);
 }
@@ -2524,14 +2563,16 @@ function syBoot() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && SY.on && Date.now() - SY.last > 60000) syKick(800); });
   const p = $('#sync'); if (p) p.addEventListener('click', () => { if (SY.on) syncNow(true); });
   if (SY.on) { SY.st = 'idle'; syTrack(); syPill(); syStart(); syKick(2500); }
+  syLinkAsk();
 }
 function syConnectSheet() {
   openSheet({
     title: 'Connect to Google Sheet', save: 'Connect', focus: false, fields: [],
-    note: 'Paste the web app URL (ends with /exec) and the token from your script. They stay on this device only.',
+    note: 'Paste a connect link, or the web app URL (ends with /exec) and the token from your script. They stay on this device only.',
     html: `<div class="field"><label for="syu">Web app URL</label><input id="syu" class="inp" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></div><div class="field"><label for="syt">Token</label><input id="syt" class="inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`,
     onSave: () => {
       let u = ($('#syu') || {}).value.trim(), t = ($('#syt') || {}).value.trim();
+      const L = syLinkParse(u); if (L) { u = L.url; t = L.token; }   // a connect link pasted into the first box
       const parts = u.split(/\s+/); if (parts.length === 2 && !t) { u = parts[0]; t = parts[1]; }   // "URL token" pasted into the first box
       syConnect(u, t); return false;
     }
