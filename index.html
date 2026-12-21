@@ -351,6 +351,23 @@ html.locked #app { display: none; }
 .sync.tap { cursor: pointer; padding: 10px 6px; margin-right: 0; }
 .sy-err { color: var(--neg); }
 #sy-now:disabled { opacity: .6; }
+
+/* Wide screens (desktop browser, tablet in landscape): a wider page, blocks in two columns. Phones are not affected. */
+@media (min-width: 900px) {
+  #app { max-width: 1200px; }
+  .top { padding-left: 24px; padding-right: 20px; }
+  #view { padding: 0 24px 28px; }
+  #view.wide .wrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 24px; align-items: start; }
+  #view.wide .wcol { min-width: 0; }
+  #view.wide .wcol > h2:first-child, #view.wide .wcol > .bsec-h:first-child { margin-top: 12px; }
+  #view.wsp { display: grid; grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0 24px; align-content: start; }
+  #view.wsp > .mnav { grid-column: 1 / -1; }
+  #view.wsp > .wside { grid-column: 1; grid-row: 2; position: sticky; top: 8px; align-self: start; }
+  #view.wsp > #splist { grid-column: 2; grid-row: 2; align-self: start; }
+  #view.wsp > .fab { grid-column: 2; grid-row: 2; align-self: end; justify-self: end; margin: 0; }
+  #view.wone > :not(.mnav):not(.fab) { max-width: 760px; }
+  #view.wsp .chips { flex-wrap: wrap; overflow: visible; align-content: flex-start; }
+}
 </style>
 </head>
 <body>
@@ -1606,6 +1623,7 @@ function render() {
   const pg = pagerOn();
   main.innerHTML = pg ? `<div class="pager"><div class="pane cur">${VIEWS[ui.tab]()}</div></div>` : VIEWS[ui.tab]();
   main.classList.toggle('rep', pg);
+  const wd = wideOn(); main.classList.toggle('wide', wd); main.classList.toggle('wsp', wd && ui.tab === 'spending'); if (wd) wideCols(main);
   if (pg) markScrollers();
   main.dataset.tab = ui.tab; main.scrollTop = prev === ui.tab ? st : (backRestore ? scrollMem[ui.tab] || 0 : 0); backRestore = false;
   $('#title').textContent = TITLES[ui.tab];
@@ -1644,7 +1662,33 @@ function slideMonth(d) { // change month with a short slide, used by the arrows 
 /* ====== Report: month carousel. The page follows the finger and the neighbouring months slide in beside it. ====== */
 const monthAt = d => { let y = ui.y, m = ui.m + d; if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; } return [y, m]; };
 /* Pages that have a month selector slide between months. Budgeting's full-year view has nothing month-specific to slide, so it keeps the arrows only. */
-const pagerOn = () => ui.tab === 'report' || ui.tab === 'spending' || (ui.tab === 'budgeting' && ui.budMode !== 'year');
+const pagerOn = () => !wideOn() && (ui.tab === 'report' || ui.tab === 'spending' || (ui.tab === 'budgeting' && ui.budMode !== 'year'));
+/* ====== wide screens (desktop browser, tablet in landscape): a wider page with the blocks in two columns; phones keep the single column ====== */
+const wideOn = () => { try { return !!window.matchMedia && matchMedia('(min-width: 900px)').matches; } catch (e) { return false; } };
+function wideCols(main) {   // main holds the blocks of the page as direct children; month arrows stay, the swipe carousel is off on wide screens
+  main.classList.remove('wone');
+  if (ui.tab === 'spending') {   // Spending: the filters stay on the left while the list scrolls on the right
+    const side = document.createElement('div'); side.className = 'wside';
+    [...main.children].filter(e => e.matches('.peek, .chips, .search')).forEach(e => side.append(e));
+    const mn = main.querySelector(':scope > .mnav'); if (mn) mn.after(side); else main.prepend(side);
+    return;
+  }
+  const FULL = '.mnav, .seg, .payday, .hero, .btn.wide, p.hint', kids = [...main.children], units = [];
+  let cur = null;
+  kids.forEach(c => {
+    if (c.matches(FULL)) { units.push({ full: true, els: [c] }); cur = null; return; }
+    if (cur && cur.open) { cur.els.push(c); cur.open = false; return; }       // a heading takes the block after it
+    cur = { els: [c], open: c.matches('h2, .bsec-h, .stack') }; units.push(cur);  // a bar takes its legend
+  });
+  if (units.filter(u => !u.full).length <= 1) { main.classList.add('wone'); return; }   // one list only (Goals): kept in a readable width
+  main.replaceChildren();
+  let a = null, b = null;
+  units.forEach(u => {
+    if (u.full) { a = b = null; u.els.forEach(e => main.append(e)); return; }
+    if (!a) { const row = document.createElement('div'); row.className = 'wrow'; a = document.createElement('div'); b = document.createElement('div'); a.className = b.className = 'wcol'; row.append(a, b); main.append(row); }
+    (a.offsetHeight <= b.offsetHeight ? a : b).append(...u.els);              // the shorter column gets the next block
+  });
+}
 function viewHTMLFor(y, m) { const oy = ui.y, om = ui.m; ui.y = y; ui.m = m; try { return VIEWS[ui.tab](); } finally { ui.y = oy; ui.m = om; } }
 const reduceMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 let pager = null; // { wrap, D, finish } while a carousel move is in progress
@@ -2335,6 +2379,7 @@ async function boot() {
   document.addEventListener('submit', e => { if (e.target.id === 'sheetForm') onSheetSubmit(e); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetCfg) closeSheet(); });
   window.addEventListener('hashchange', route);
+  if (window.matchMedia) { const wq = matchMedia('(min-width: 900px)'), wf = () => { if (S) render(); }; if (wq.addEventListener) wq.addEventListener('change', wf); }
   await initCloud();
   if (!Cloud.db) { syLoad(); syLinkTake(); }   // before the first draw, so Setup already knows whether this device is connected; a #connect= link is taken out of the address before anything reads the address
   let st = await loadFromCloud(); const fromCloud = !!st, local = loadLocal();
