@@ -955,7 +955,19 @@ const XL = (() => {
 const PX_TTL = 30 * 60 * 1000;          // refresh when the saved prices are older than this
 const PX_RETRY = 5 * 60 * 1000;         // after a failed automatic try, wait this long before trying again
 const YH = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
-const px = { busy: false, errs: {}, msg: '', tried: 0, p: null };
+const px = { busy: false, errs: {}, msg: '', tried: 0, p: null, pre: {}, viaErr: '' };
+// A browser page may not read Yahoo directly (CORS). When it is connected to the person's Google script, the script fetches the prices instead.
+const pxViaScript = () => !isNativeApp() && typeof SY !== 'undefined' && SY.on && !!SY.url && !!SY.token && navigator.onLine !== false;
+async function pxPrefetch(syms) {
+  px.pre = {}; px.viaErr = ''; syms = [...new Set(syms)];
+  for (let i = 0; i < syms.length; i += 40) {
+    try {
+      const r = await syCall({ q: syms.slice(i, i + 40) });
+      if (!r.q) { px.viaErr = 'old'; return; }   // an older script ignores the request and answers with sync data
+      Object.assign(px.pre, r.q);
+    } catch (e) { px.viaErr = e.code === 'auth' ? 'auth' : 'net'; return; }
+  }
+}
 
 const cleanTicker = s => String(s == null ? '' : s).toUpperCase().replace(/\s+/g, '').replace(/[^A-Z0-9.\-]/g, '');
 // What the person typed → what is stored / shown (IDX: BBCA, not BBCA.JK)
@@ -983,6 +995,12 @@ function parseChart(body) {
   return { price: p, cur: m.currency || '', time: (m.regularMarketTime || 0) * 1000, name: m.shortName || m.longName || '', chg: isNum(m.regularMarketChangePercent) ? m.regularMarketChangePercent / 100 : null };
 }
 async function fetchQuote(sym) {
+  const pre = px.pre[sym];
+  if (pre) {
+    if (pre.st === 429) throw pxError('too many requests, try again later');
+    if (pre.st >= 500 || !pre.st) throw pxError('service busy');
+    return parseChart(pre.body);
+  }
   let err = null;
   for (const host of YH) {
     try {
@@ -1029,6 +1047,8 @@ async function refreshPrices(opt = {}) {
         ok++;
       } catch (e) { px.errs[sym] = e.message; (e.notFound ? missing : netFail).push(name); }
     };
+    px.pre = {}; px.viaErr = '';
+    if (pxViaScript() && (jobs.length || hasUs())) await pxPrefetch(jobs.concat(hasUs() && (!opt.only || items.some(i => assetKind(i) === 'us')) ? ['USDIDR=X'] : []));
     const queue = jobs.slice();
     await Promise.all(Array.from({ length: want }, async () => { while (queue.length) await one(queue.shift()); }));
     let fxErr = false;
@@ -1039,7 +1059,9 @@ async function refreshPrices(opt = {}) {
     const parts = [];
     if (missing.length) parts.push(`Couldn't find: ${missing.join(', ')}. Check the ticker.`);
     if (netFail.length || fxErr) {
-      if (!ok && !fxOk && !missing.length) parts.push(isNativeApp() ? "Couldn't reach the price service. Showing the last saved prices." : "Couldn't reach the price service from this page. Live prices work in the Android app; here you see the last saved prices.");
+      if (!ok && !fxOk && !missing.length) parts.push(isNativeApp() ? "Couldn't reach the price service. Showing the last saved prices." : px.viaErr === 'old' ? "Your Google script is an older version and can't fetch prices. Paste the new Code.gs in Apps Script and deploy a new version. Showing the last saved prices."
+        : px.viaErr ? "Couldn't get prices through your Google script. Check Setup > Sync. Showing the last saved prices."
+        : SY.on ? "Couldn't reach the price service. Showing the last saved prices." : "A web page can't read live prices by itself. Connect your Google Sheet (Setup > Sync) to get them here, or use the Android app. Showing the last saved prices.");
       else parts.push(`Couldn't update: ${netFail.concat(fxErr ? ['US$ rate'] : []).join(', ')}`);
     }
     px.msg = parts.join(' ');
